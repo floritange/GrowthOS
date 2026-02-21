@@ -1,0 +1,254 @@
+{
+  "users": [
+    {
+      "username": "demo",
+      "password": "demo123",
+      "display_name": "Alex Chen"
+    }
+  ],
+  "dimensions": [
+    { "name": "System Design", "category": "tech", "color": "#0EA5E9" },
+    { "name": "Algorithms", "category": "tech", "color": "#5B8C5A" },
+    { "name": "Communication", "category": "soft", "color": "#EC4899" },
+    { "name": "English", "category": "soft", "color": "#F59E0B" }
+  ],
+  "goals": [
+    {
+      "title": "Master System Design in 3 Months",
+      "description": "Prepare for system design interviews and become confident designing large-scale systems.",
+      "deadline": "2026-05-21",
+      "status": "active"
+    },
+    {
+      "title": "Improve English Speaking",
+      "description": "Build daily English reading and speaking habits for fluency.",
+      "deadline": "2026-06-15",
+      "status": "active"
+    }
+  ],
+  "skills": [
+    {
+      "name": "Distributed Systems Basics",
+      "dimension_name": "System Design",
+      "target_hours": 12,
+      "accumulated_hours": 5,
+      "goals": ["Master System Design in 3 Months"]
+    },
+    {
+      "name": "System Design Methodology",
+      "dimension_name": "System Design",
+      "target_hours": 15,
+      "accumulated_hours": 2,
+      "goals": ["Master System Design in 3 Months"]
+    },
+    {
+      "name": "Interview Communication",
+      "dimension_name": "Communication",
+      "target_hours": 5,
+      "accumulated_hours": 0,
+      "goals": ["Master System Design in 3 Months"]
+    },
+    {
+      "name": "Algorithm Fundamentals",
+      "dimension_name": "Algorithms",
+      "target_hours": 20,
+      "accumulated_hours": 6,
+      "goals": []
+    },
+    {
+      "name": "English Listening & Speaking",
+      "dimension_name": "English",
+      "target_hours": 10,
+      "accumulated_hours": 4,
+      "goals": ["Improve English Speaking"]
+    }
+  ],
+  "people": [
+    {
+      "name": "Sarah Liu",
+      "role": "Staff Engineer @ Google",
+      "relation_type": "mentor",
+      "is_north_star": 1,
+      "avatar_color": "#0EA5E9",
+      "bio": "Expert in scalable backend architecture and distributed systems."
+    },
+    {
+      "name": "James Wang",
+      "role": "Engineering Manager",
+      "relation_type": "collaborator",
+      "avatar_color": "#22C55E",
+      "bio": "Team lead with strong system design and leadership skills."
+    },
+    {
+      "name": "Kevin Li",
+      "role": "Student",
+      "relation_type": "peer",
+      "avatar_color": "#F59E0B",
+      "bio": "Study buddy from university. Preparing for interviews together."
+    }
+  ],
+  "people_skills": [
+    { "person_name": "Sarah Liu", "dimension_name": "System Design", "score": 5 },
+    { "person_name": "Sarah Liu", "dimension_name": "Algorithms", "score": 4 },
+    { "person_name": "Sarah Liu", "dimension_name": "Communication", "score": 4 },
+    { "person_name": "Sarah Liu", "dimension_name": "English", "score": 5 },
+    { "person_name": "James Wang", "dimension_name": "System Design", "score": 4 },
+    { "person_name": "James Wang", "dimension_name": "Communication", "score": 5 },
+    { "person_name": "Kevin Li", "dimension_name": "Algorithms", "score": 3 },
+    { "person_name": "Kevin Li", "dimension_name": "English", "score": 2 }
+  ],
+  "tasks": [
+    {
+      "skill_name": "Distributed Systems Basics",
+      "title": "Read DDIA chapters 1-3",
+      "est_minutes": 120,
+      "status": "done",
+      "priority": 2
+    },
+    {
+      "skill_name": "Distributed Systems Basics",
+      "title": "Read DDIA chapters 4-6",
+      "est_minutes": 180,
+      "status": "todo",
+      "priority": 2
+    },
+    {
+      "skill_name": "System Design Methodology",
+      "title": "Watch Grokking System Design first 5 episodes",
+      "est_minutes": 180,
+      "status": "todo",
+      "priority": 1
+    },
+    {
+      "skill_name": "System Design Methodology",
+      "title": "Do 3 Mock System Designs",
+      "est_minutes": 360,
+      "status": "todo",
+      "priority": 3,
+      "is_milestone": 1
+    },
+    {
+      "skill_name": "Interview Communication",
+      "title": "Prepare self-introduction",
+      "est_minutes": 60,
+      "status": "todo",
+      "priority": 1
+    },
+    {
+      "skill_name": "English Listening & Speaking",
+      "title": "Daily English article reading",
+      "est_minutes": 20,
+      "status": "todo",
+      "priority": 1,
+      "is_habit": 1,
+      "habit_freq": "daily"
+    },
+    {
+      "skill_name": "Algorithm Fundamentals",
+      "title": "Daily coding practice",
+      "est_minutes": 45,
+      "status": "todo",
+      "priority": 1,
+      "is_habit": 1,
+      "habit_freq": "daily"
+    },
+    {
+      "skill_name": "Algorithm Fundamentals",
+      "title": "Finish LeetCode Top 100",
+      "est_minutes": 600,
+      "status": "todo",
+      "priority": 2,
+      "is_milestone": 1
+    }
+  ],
+  "task_logs": [
+    { "task_title": "Read DDIA chapters 1-3", "actual_minutes": 120, "days_ago": 3 },
+    { "task_title": "Read DDIA chapters 1-3", "actual_minutes": 60, "days_ago": 5 },
+    { "task_title": "Daily English article reading", "actual_minutes": 20, "days_ago": 1 },
+    { "task_title": "Daily coding practice", "actual_minutes": 45, "days_ago": 1 },
+    { "task_title": "Daily coding practice", "actual_minutes": 45, "days_ago": 2 }
+  ],
+  "interactions": [
+    {
+      "person_name": "James Wang",
+      "type": "consult",
+      "content": "Discussed distributed transaction patterns",
+      "learned": "Two-phase commit vs saga pattern tradeoffs"
+    },
+    {
+      "person_name": "Sarah Liu",
+      "type": "discuss",
+      "content": "Code review session on API design",
+      "learned": "Keep endpoints RESTful, use proper HTTP status codes"
+    },
+    {
+      "person_name": "Kevin Li",
+      "type": "collaborate",
+      "content": "LeetCode practice session together",
+      "learned": "Sliding window pattern for substring problems"
+    }
+  ],
+  "notes": [
+    {
+      "title": "DDIA Chapter 3 - Storage & Retrieval",
+      "content": "## Key Concepts\n\nLog-structured storage engines (LSM trees) vs page-oriented (B-trees).\n\n## What I Learned\n\nSSTable and LSM-tree approach: write to memtable, flush to sorted segments, merge via compaction.\n\n## Questions\n\n- When is LSM better than B-tree?\n- How does compaction affect read performance?\n\n> The fundamental difference is sequential vs random writes.",
+      "category": "learn",
+      "skill_name": "Distributed Systems Basics",
+      "quality_score": 85,
+      "ai_summary": "Notes on storage engines comparing LSM trees and B-trees from DDIA Chapter 3."
+    },
+    {
+      "title": "Weekly Reflection - W12",
+      "content": "## What went well\n\nCompleted 5 tasks this week. System design study is on track.\n\n## What could improve\n\nNot enough note-taking. Should write more after each study session.\n\n## Plan for next week\n\n- Finish DDIA 4-6\n- Start mock designs\n- Write daily",
+      "category": "reflect",
+      "quality_score": 72,
+      "ai_summary": "Weekly review noting good task completion but insufficient note-taking."
+    },
+    {
+      "title": "Consistent Hashing Deep Dive",
+      "content": "## Core Idea\n\nConsistent hashing solves the problem of redistributing data when nodes join or leave a cluster.\n\n## Virtual Nodes\n\nEach physical node maps to multiple virtual nodes on the hash ring to improve balance.\n\n```\nhash(key) -> position on ring -> nearest node clockwise\n```\n\n## Open Questions\n\n- How many virtual nodes is optimal?\n- How does this compare to rendezvous hashing?",
+      "category": "learn",
+      "skill_name": "Distributed Systems Basics",
+      "is_pinned": 1,
+      "quality_score": 90,
+      "ai_summary": "Deep dive into consistent hashing with virtual nodes and open questions."
+    }
+  ],
+  "knowledge_cards": [
+    {
+      "note_title": "Consistent Hashing Deep Dive",
+      "skill_name": "Distributed Systems Basics",
+      "front": "What problem does consistent hashing solve?",
+      "back": "It minimizes data redistribution when nodes join or leave a distributed cluster, unlike modular hashing where all keys get remapped."
+    },
+    {
+      "note_title": "DDIA Chapter 3 - Storage & Retrieval",
+      "skill_name": "Distributed Systems Basics",
+      "front": "What is the key advantage of LSM trees over B-trees?",
+      "back": "LSM trees convert random writes into sequential writes through memtable + sorted segment merging, giving much higher write throughput."
+    }
+  ],
+  "resources": [
+    {
+      "skill_name": "Distributed Systems Basics",
+      "title": "Designing Data-Intensive Applications (DDIA) Reading Guide",
+      "url": "https://dataintensive.net/",
+      "summary": "Comprehensive guide to the foundations of modern distributed systems.",
+      "source": "dataintensive.net"
+    },
+    {
+      "skill_name": "System Design Methodology",
+      "title": "System Design Primer - GitHub",
+      "url": "https://github.com/donnemartin/system-design-primer",
+      "summary": "Large collection of system design topics with study guides and interview prep.",
+      "source": "GitHub"
+    },
+    {
+      "skill_name": "Algorithm Fundamentals",
+      "title": "NeetCode 150 Roadmap",
+      "url": "https://neetcode.io/roadmap",
+      "summary": "Curated list of 150 LeetCode problems organized by topic for interview prep.",
+      "source": "NeetCode"
+    }
+  ]
+}
