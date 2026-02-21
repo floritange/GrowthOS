@@ -1,3 +1,19 @@
+Do LeetCode Top 100
+
+Finished LeetCode Top 100
+
+I want to Learn English
+
+Finished Learn English
+
+Practice LeetCode binary search problems, 45 min
+
+Finished LeetCode binary search problems
+
+reading DDIA chapter 4
+
+Finished reading DDIA chapter 4
+
 # GrowthOS
 
 Personal growth management platform with goal tracking, habit check-ins, people network, and AI-powered notes. Hand-drawn anime sketch aesthetic inspired by Xiaohongshu/Instagram/Weibo.

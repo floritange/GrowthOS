@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import * as d3 from 'd3'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip } from 'recharts'
 import * as api from '../api'
 import { useStore } from '../store'
@@ -29,6 +30,20 @@ const SKILL_FILTERS: Array<{ key: SkillFilter; label: string }> = [
 
 const RELATION_TYPES: Person['relation_type'][] = ['mentor', 'collaborator', 'peer', 'knows']
 const AVATAR_COLORS = ['#5B8C5A', '#60A5FA', '#F59E0B', '#F472B6', '#14B8A6', '#8B5CF6']
+
+type PeopleGraphNode = d3.SimulationNodeDatum & {
+  id: string
+  name: string
+  initials: string
+  avatarColor: string
+  isNorthStar: boolean
+}
+
+type PeopleGraphLink = d3.SimulationLinkDatum<PeopleGraphNode> & {
+  source: string | PeopleGraphNode
+  target: string | PeopleGraphNode
+  key: string
+}
 
 function clampPct(value: number) {
   if (!Number.isFinite(value)) return 0
@@ -88,6 +103,8 @@ export default function SkillsView() {
   const [searchQ, setSearchQ] = useState('')
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null)
+  const [peopleViewMode, setPeopleViewMode] = useState<'list' | 'graph'>('list')
+  const peopleGraphSvgRef = useRef<SVGSVGElement | null>(null)
 
   const [skillDetail, setSkillDetail] = useState<SkillDetail | null>(null)
   const [loadingSkillDetail, setLoadingSkillDetail] = useState(false)
@@ -342,6 +359,189 @@ export default function SkillsView() {
       .filter((item) => item.person_id === selectedPerson.id)
       .sort((a, b) => new Date(b.interacted_at).getTime() - new Date(a.interacted_at).getTime())
   }, [interactions, selectedPerson])
+
+  useEffect(() => {
+    if (peopleViewMode !== 'graph') return
+    const svgEl = peopleGraphSvgRef.current
+    if (!svgEl) return
+
+    const width = Math.max(svgEl.clientWidth, 320)
+    const height = 350
+
+    const nodes: PeopleGraphNode[] = people.map((person) => {
+      const nameParts = person.name
+        .split(/\s+/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+      const initials = nameParts
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() || '')
+        .join('') || person.name.slice(0, 1).toUpperCase()
+      return {
+        id: person.id,
+        name: person.name,
+        initials,
+        avatarColor: person.avatar_color || '#5B8C5A',
+        isNorthStar: person.is_north_star === 1,
+      }
+    })
+
+    const peopleIdSet = new Set(nodes.map((node) => node.id))
+    const interactingPeople = Array.from(new Set(interactions.map((item) => item.person_id))).filter((id) => peopleIdSet.has(id))
+    const links: PeopleGraphLink[] = []
+    const seenLinks = new Set<string>()
+    for (let i = 0; i < interactingPeople.length; i += 1) {
+      for (let j = i + 1; j < interactingPeople.length; j += 1) {
+        const a = interactingPeople[i]
+        const b = interactingPeople[j]
+        const key = a < b ? `${a}::${b}` : `${b}::${a}`
+        if (seenLinks.has(key)) continue
+        seenLinks.add(key)
+        links.push({ source: a, target: b, key })
+      }
+    }
+
+    const svg = d3.select(svgEl)
+    svg.selectAll('*').remove()
+    svg.attr('viewBox', `0 0 ${width} ${height}`).attr('preserveAspectRatio', 'xMidYMid meet')
+
+    const defs = svg.append('defs')
+    const northStarGlow = defs
+      .append('filter')
+      .attr('id', 'skills-people-north-star-glow')
+      .attr('x', '-60%')
+      .attr('y', '-60%')
+      .attr('width', '220%')
+      .attr('height', '220%')
+    northStarGlow.append('feGaussianBlur').attr('stdDeviation', 2.6).attr('result', 'northStarBlur')
+    const glowMerge = northStarGlow.append('feMerge')
+    glowMerge.append('feMergeNode').attr('in', 'northStarBlur')
+    glowMerge.append('feMergeNode').attr('in', 'SourceGraphic')
+
+    const textureLayer = svg.append('g').attr('opacity', 0.16)
+    for (let i = 0; i < 26; i += 1) {
+      textureLayer
+        .append('circle')
+        .attr('cx', (i * 97) % width)
+        .attr('cy', (i * 53) % height)
+        .attr('r', i % 5 === 0 ? 2 : 1.2)
+        .attr('fill', '#FFF8EE')
+    }
+
+    const linkLayer = svg.append('g').attr('stroke-linecap', 'round')
+    const nodeLayer = svg.append('g')
+
+    const linkSelection = linkLayer
+      .selectAll<SVGLineElement, PeopleGraphLink>('line')
+      .data(links, (d) => d.key)
+      .join('line')
+      .attr('stroke', '#5B8C5A')
+      .attr('stroke-opacity', 0.42)
+      .attr('stroke-width', 1.8)
+      .attr('stroke-dasharray', '5 5')
+
+    const nodeSelection = nodeLayer
+      .selectAll<SVGGElement, PeopleGraphNode>('g')
+      .data(nodes, (d) => d.id)
+      .join('g')
+      .style('cursor', 'pointer')
+
+    nodeSelection
+      .filter((d) => d.isNorthStar)
+      .append('circle')
+      .attr('r', 28)
+      .attr('fill', 'none')
+      .attr('stroke', '#F59E0B')
+      .attr('stroke-width', 2.4)
+      .attr('stroke-opacity', 0.95)
+      .style('filter', 'url(#skills-people-north-star-glow)')
+
+    nodeSelection
+      .append('circle')
+      .attr('r', 22)
+      .attr('fill', (d) => d.avatarColor)
+      .attr('stroke', '#FFF8EE')
+      .attr('stroke-width', 2.2)
+
+    nodeSelection
+      .append('text')
+      .attr('text-anchor', 'middle')
+      .attr('dominant-baseline', 'middle')
+      .attr('fill', '#FFF8EE')
+      .attr('font-family', 'Georgia, "Times New Roman", serif')
+      .attr('font-size', 12)
+      .attr('font-weight', 700)
+      .text((d) => d.initials)
+
+    nodeSelection
+      .append('text')
+      .attr('text-anchor', 'middle')
+      .attr('y', 37)
+      .attr('fill', '#FFF8EE')
+      .attr('font-family', 'Georgia, "Times New Roman", serif')
+      .attr('font-size', 12)
+      .attr('font-weight', 600)
+      .attr('paint-order', 'stroke')
+      .attr('stroke', '#1A1625')
+      .attr('stroke-width', 3)
+      .attr('stroke-linejoin', 'round')
+      .text((d) => d.name)
+
+    nodeSelection.on('click', (_event, nodeDatum) => {
+      setSelectedPersonId(nodeDatum.id)
+      setPeopleViewMode('list')
+    })
+
+    const simulation = d3
+      .forceSimulation(nodes)
+      .force('link', d3.forceLink<PeopleGraphNode, PeopleGraphLink>(links).id((d) => d.id).distance(132).strength(0.25))
+      .force('charge', d3.forceManyBody().strength(-260))
+      .force('center', d3.forceCenter(width / 2, height / 2))
+      .force('collision', d3.forceCollide<PeopleGraphNode>().radius(40))
+
+    const dragBehavior = d3
+      .drag<SVGGElement, PeopleGraphNode>()
+      .on('start', (event, draggedNode) => {
+        if (!event.active) simulation.alphaTarget(0.25).restart()
+        draggedNode.fx = draggedNode.x
+        draggedNode.fy = draggedNode.y
+      })
+      .on('drag', (event, draggedNode) => {
+        draggedNode.fx = event.x
+        draggedNode.fy = event.y
+      })
+      .on('end', (event, draggedNode) => {
+        if (!event.active) simulation.alphaTarget(0)
+        draggedNode.fx = null
+        draggedNode.fy = null
+      })
+
+    nodeSelection.call(dragBehavior)
+
+    const nodeX = (value: string | PeopleGraphNode) => (typeof value === 'string' ? width / 2 : (value.x ?? width / 2))
+    const nodeY = (value: string | PeopleGraphNode) => (typeof value === 'string' ? height / 2 : (value.y ?? height / 2))
+
+    simulation.on('tick', () => {
+      linkSelection
+        .attr('x1', (d) => nodeX(d.source))
+        .attr('y1', (d) => nodeY(d.source))
+        .attr('x2', (d) => nodeX(d.target))
+        .attr('y2', (d) => nodeY(d.target))
+
+      nodeSelection.attr('transform', (d) => {
+        const clampedX = Math.max(36, Math.min(width - 36, d.x ?? width / 2))
+        const clampedY = Math.max(36, Math.min(height - 42, d.y ?? height / 2))
+        d.x = clampedX
+        d.y = clampedY
+        return `translate(${clampedX}, ${clampedY})`
+      })
+    })
+
+    return () => {
+      simulation.stop()
+      svg.selectAll('*').remove()
+    }
+  }, [interactions, people, peopleViewMode])
 
   const createSkill = async () => {
     if (!skillForm.name.trim()) {
@@ -878,37 +1078,80 @@ export default function SkillsView() {
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.2fr] gap-4 items-start">
         <div className="sketch-card p-4 md:p-5 bg-paper/95 space-y-3">
           <h3 className="font-hand font-bold text-lg text-ink">People</h3>
-          {peopleWithContribution.length === 0 && <p className="text-sm text-sketch-line">No people yet. Add mentors and collaborators.</p>}
-          {peopleWithContribution.map(({ person, linkedNotes, interactionCount, contribution }) => {
-            const active = selectedPersonId === person.id
-            return (
-              <button
-                key={person.id}
-                type="button"
-                onClick={() => setSelectedPersonId(person.id)}
-                className={`w-full text-left border-2 px-3 py-2 bg-paper/70 transition-all ${active ? 'border-primary shadow-[2px_2px_0px_#5B8C5A]' : 'border-sketch-faint hover:border-sketch-border'}`}
-                style={{ borderRadius: '10px 4px 10px 4px' }}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-hand font-bold text-base" style={{ backgroundColor: person.avatar_color || '#5B8C5A' }}>
-                    {person.name.slice(0, 1).toUpperCase()}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="font-hand font-bold text-ink truncate">{person.name}</p>
-                      {person.is_north_star === 1 && <span className="badge bg-gold/10 text-gold border-gold/40 text-[10px] flex items-center gap-1"><IconStar className="w-3 h-3" /> North Star</span>}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPeopleViewMode('list')}
+              className={`px-3 py-1 text-xs font-hand font-bold border-2 transition-all ${peopleViewMode === 'list' ? 'bg-primary text-white border-[#3D6B3C] shadow-[2px_2px_0px_#3D6B3C]' : 'bg-paper border-sketch-faint text-sketch-line hover:border-sketch-border'}`}
+              style={{ borderRadius: '8px 3px 8px 3px' }}
+            >
+              List
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeopleViewMode('graph')}
+              className={`px-3 py-1 text-xs font-hand font-bold border-2 transition-all ${peopleViewMode === 'graph' ? 'bg-primary text-white border-[#3D6B3C] shadow-[2px_2px_0px_#3D6B3C]' : 'bg-paper border-sketch-faint text-sketch-line hover:border-sketch-border'}`}
+              style={{ borderRadius: '4px 8px 4px 8px' }}
+            >
+              Graph
+            </button>
+          </div>
+
+          {peopleViewMode === 'list' && (
+            <>
+              {peopleWithContribution.length === 0 && <p className="text-sm text-sketch-line">No people yet. Add mentors and collaborators.</p>}
+              {peopleWithContribution.map(({ person, linkedNotes, interactionCount, contribution }) => {
+                const active = selectedPersonId === person.id
+                return (
+                  <button
+                    key={person.id}
+                    type="button"
+                    onClick={() => setSelectedPersonId(person.id)}
+                    className={`w-full text-left border-2 px-3 py-2 bg-paper/70 transition-all ${active ? 'border-primary shadow-[2px_2px_0px_#5B8C5A]' : 'border-sketch-faint hover:border-sketch-border'}`}
+                    style={{ borderRadius: '10px 4px 10px 4px' }}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-hand font-bold text-base" style={{ backgroundColor: person.avatar_color || '#5B8C5A' }}>
+                        {person.name.slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="font-hand font-bold text-ink truncate">{person.name}</p>
+                          {person.is_north_star === 1 && <span className="badge bg-gold/10 text-gold border-gold/40 text-[10px] flex items-center gap-1"><IconStar className="w-3 h-3" /> North Star</span>}
+                        </div>
+                        <p className="text-xs text-sketch-line font-body truncate">{person.role || 'No role set'}</p>
+                        <div className="flex items-center gap-2 mt-1 text-[11px]">
+                          <span className="badge bg-fresh-50 text-sketch-line border-sketch-faint">{relationLabel(person.relation_type)}</span>
+                          <span className="text-accent font-hand font-bold">Contribution {contribution}</span>
+                        </div>
+                        <div className="text-[10px] text-sketch-line font-body mt-1">{linkedNotes} notes · {interactionCount} interactions</div>
+                      </div>
                     </div>
-                    <p className="text-xs text-sketch-line font-body truncate">{person.role || 'No role set'}</p>
-                    <div className="flex items-center gap-2 mt-1 text-[11px]">
-                      <span className="badge bg-fresh-50 text-sketch-line border-sketch-faint">{relationLabel(person.relation_type)}</span>
-                      <span className="text-accent font-hand font-bold">Contribution {contribution}</span>
-                    </div>
-                    <div className="text-[10px] text-sketch-line font-body mt-1">{linkedNotes} notes · {interactionCount} interactions</div>
-                  </div>
+                  </button>
+                )
+              })}
+            </>
+          )}
+
+          {peopleViewMode === 'graph' && (
+            <div
+              className="border-2 border-sketch-line/60 overflow-hidden"
+              style={{
+                height: '350px',
+                borderRadius: '12px 4px 12px 4px',
+                backgroundColor: '#1A1625',
+                boxShadow: 'inset 0 0 0 1px rgba(245, 158, 11, 0.18)',
+              }}
+            >
+              {people.length === 0 ? (
+                <div className="h-full w-full flex items-center justify-center text-sm font-body" style={{ color: '#FFF8EE' }}>
+                  No people yet. Add mentors and collaborators.
                 </div>
-              </button>
-            )
-          })}
+              ) : (
+                <svg ref={peopleGraphSvgRef} className="w-full h-full" />
+              )}
+            </div>
+          )}
         </div>
 
         <div className="sketch-card p-4 md:p-5 bg-paper/95 space-y-4">

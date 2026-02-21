@@ -175,6 +175,13 @@ export const ai = {
     }),
 }
 
+export const search = {
+  web: (query: string) =>
+    http.post<{ results: Array<{ title: string; url: string; snippet: string }> }>('/search/web', { query }).then(r => r.data),
+  person: (name: string) =>
+    http.post<{ name: string; role: string; bio: string; source_urls: string[]; degraded?: boolean }>('/search/person', { name }).then(r => r.data),
+}
+
 export const stats = {
   overview: () => http.get<Stats>('/stats/overview').then(r => r.data),
   weekly: () => http.get<ReviewData>('/stats/weekly').then(r => r.data),

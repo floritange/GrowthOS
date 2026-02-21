@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from '../api'
 import { useStore } from '../store'
-import type { AIRecommendation, KnowledgeCard, Note, Resource } from '../types'
+import type { AIRecommendation, BestBlogsArticle, KnowledgeCard, Note, Resource } from '../types'
 import {
   IconBook,
+  IconChat,
   IconCheck,
   IconClock,
   IconExternalLink,
@@ -12,6 +13,7 @@ import {
   IconPin,
   IconPlus,
   IconSearch,
+  IconSend,
   IconSparkle,
   IconTrash,
   IconX,
@@ -49,6 +51,20 @@ const CATEGORY_COLORS: Record<NoteCategory, string> = {
   idea: 'bg-gold/10 text-gold border-gold/40',
   tweet: 'bg-sky/10 text-sky border-sky/40',
   article: 'bg-sketch-faint text-sketch-line border-sketch-border',
+}
+
+const FEED_CATEGORIES: Array<{ key: string; label: string }> = [
+  { key: 'featured', label: 'Featured' },
+  { key: 'ai', label: 'AI' },
+  { key: 'programming', label: 'Programming' },
+  { key: 'product', label: 'Product' },
+  { key: 'business', label: 'Business' },
+]
+
+function scoreBadgeColor(score: number) {
+  if (score >= 85) return 'bg-primary/10 text-primary border-primary/40'
+  if (score >= 70) return 'bg-gold/10 text-gold border-gold/40'
+  return 'bg-sketch-faint text-sketch-line border-sketch-border'
 }
 
 function qualityBadge(score: number) {
@@ -139,11 +155,23 @@ export default function LearnView() {
   const [noteAiLoading, setNoteAiLoading] = useState<string | null>(null)
   const [tweetText, setTweetText] = useState('')
   const [extractedCards, setExtractedCards] = useState<Array<{ front: string; back: string }>>([])
+  const [noteChatOpen, setNoteChatOpen] = useState(false)
+  const [noteChatInput, setNoteChatInput] = useState('')
+  const [noteChatStreaming, setNoteChatStreaming] = useState(false)
+  const [noteChatMessages, setNoteChatMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+  const noteChatScrollRef = useRef<HTMLDivElement | null>(null)
+
+  const [feedCategory, setFeedCategory] = useState('featured')
+  const [feedArticles, setFeedArticles] = useState<BestBlogsArticle[]>([])
+  const [feedLoading, setFeedLoading] = useState(false)
+  const [feedError, setFeedError] = useState(false)
+  const [savingUrls, setSavingUrls] = useState<Set<string>>(new Set())
 
   const [recommendationSeeds, setRecommendationSeeds] = useState<RecommendationSeed[]>([])
   const [recommendationsLoading, setRecommendationsLoading] = useState(false)
   const [recommendationsUnavailable, setRecommendationsUnavailable] = useState(false)
   const [resourcesInitialized, setResourcesInitialized] = useState(false)
+  const [showAiRecs, setShowAiRecs] = useState(false)
 
   const [cardsInitialized, setCardsInitialized] = useState(false)
   const [reviewCardId, setReviewCardId] = useState<string | null>(null)
@@ -184,18 +212,48 @@ export default function LearnView() {
     }
   }, [skills])
 
+  const loadFeed = useCallback(async (category: string) => {
+    setFeedLoading(true)
+    setFeedError(false)
+    try {
+      const result = await api.resources.fetchFeed(category)
+      setFeedArticles(result.articles || [])
+    } catch {
+      setFeedArticles([])
+      setFeedError(true)
+    } finally {
+      setFeedLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (subTab !== 'resources' || resourcesInitialized) return
     setResourcesInitialized(true)
     refreshResources().catch(() => {})
-    loadRecommendations().catch(() => {})
-  }, [subTab, resourcesInitialized, refreshResources, loadRecommendations])
+    loadFeed(feedCategory).catch(() => {})
+  }, [subTab, resourcesInitialized, refreshResources, loadFeed, feedCategory])
 
   useEffect(() => {
     if (subTab !== 'cards' || cardsInitialized) return
     setCardsInitialized(true)
     refreshKnowledgeCards().catch(() => {})
   }, [subTab, cardsInitialized, refreshKnowledgeCards])
+
+  useEffect(() => {
+    if (editingNoteId === undefined) return
+    setNoteChatOpen(false)
+    setNoteChatInput('')
+    setNoteChatStreaming(false)
+    setNoteChatMessages([])
+  }, [editingNoteId])
+
+  useEffect(() => {
+    if (!noteChatOpen) return
+    if (noteChatMessages.length === 0 && !noteChatStreaming) return
+    const node = noteChatScrollRef.current
+    if (!node) return
+    node.scrollTop = node.scrollHeight
+  }, [noteChatOpen, noteChatMessages, noteChatStreaming])
 
   const filteredNotes = useMemo(() => {
     let list = [...notes].sort((a, b) => {
@@ -413,6 +471,127 @@ export default function LearnView() {
       toast('Could not generate tweet.', 'error')
     } finally {
       setNoteAiLoading(null)
+    }
+  }
+
+  const sendNoteChat = async () => {
+    const prompt = noteChatInput.trim()
+    if (!prompt || noteChatStreaming) return
+
+    const noteTitle = splitEditorText(noteText).title
+    const systemMessage = {
+      role: 'system',
+      content: `The user is working on a note titled "${noteTitle}". Note content:\n${noteText}\n\nHelp them with questions about this note.`,
+    }
+    const userMessage = { role: 'user' as const, content: prompt }
+    const history = [...noteChatMessages, userMessage]
+
+    setNoteChatInput('')
+    setNoteChatStreaming(true)
+    setNoteChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '' }])
+
+    try {
+      const response = await api.ai.chat([
+        systemMessage,
+        ...history.map(message => ({ role: message.role, content: message.content })),
+      ])
+
+      if (!response.ok || !response.body) {
+        throw new Error('Chat request failed')
+      }
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let streamDone = false
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+
+          try {
+            const json = JSON.parse(line.slice(6)) as { delta?: string; done?: boolean }
+            if (json.done) {
+              streamDone = true
+              break
+            }
+            if (json.delta) {
+              setNoteChatMessages(prev => {
+                if (prev.length === 0) return prev
+                const next = [...prev]
+                const lastIndex = next.length - 1
+                const last = next[lastIndex]
+                if (last.role !== 'assistant') return prev
+                next[lastIndex] = { ...last, content: `${last.content}${json.delta}` }
+                return next
+              })
+            }
+          } catch {}
+        }
+
+        if (streamDone) break
+      }
+    } catch {
+      setNoteChatMessages(prev => {
+        if (prev.length === 0) return prev
+        const next = [...prev]
+        const lastIndex = next.length - 1
+        const last = next[lastIndex]
+        if (last.role !== 'assistant') return prev
+        next[lastIndex] = { ...last, content: last.content || 'Sorry, I could not respond right now.' }
+        return next
+      })
+      toast('Could not send chat message.', 'error')
+    } finally {
+      setNoteChatStreaming(false)
+    }
+  }
+
+  const savedUrlSet = useMemo(() => {
+    const s = new Set<string>()
+    resources.forEach(r => { s.add(r.url) })
+    return s
+  }, [resources])
+
+  const handleFeedCategoryChange = (key: string) => {
+    setFeedCategory(key)
+    loadFeed(key).catch(() => {})
+  }
+
+  const saveArticle = async (article: BestBlogsArticle) => {
+    setSavingUrls(prev => new Set(prev).add(article.url))
+    try {
+      await api.resources.create({
+        title: article.title,
+        url: article.url,
+        summary: article.summary,
+        source: article.source || article.author || 'BestBlogs',
+        image_url: article.image_url,
+        score: article.score,
+        category: article.category,
+        tags: article.tags,
+        read_time: article.read_time,
+        author: article.author,
+        published_at: article.published_at,
+        is_read: 0,
+      })
+      await refreshResources()
+      toast('Article saved.', 'success')
+    } catch {
+      toast('Could not save article.', 'error')
+    } finally {
+      setSavingUrls(prev => {
+        const next = new Set(prev)
+        next.delete(article.url)
+        return next
+      })
     }
   }
 
@@ -664,7 +843,8 @@ export default function LearnView() {
             </div>
 
             {editingNote && (
-              <div className="mt-3 pt-3 border-t-2 border-dashed border-sketch-faint flex flex-wrap gap-2">
+              <div className="mt-3 pt-3 border-t-2 border-dashed border-sketch-faint">
+                <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => togglePin(editingNote)} className="btn-ghost text-sm flex items-center gap-1">
                   <IconPin className="w-4 h-4" />
                   {editingNote.is_pinned ? 'Unpin' : 'Pin'}
@@ -685,6 +865,66 @@ export default function LearnView() {
                   <IconTrash className="w-4 h-4" />
                   Delete
                 </button>
+                </div>
+
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    onClick={() => setNoteChatOpen(prev => !prev)}
+                    className="btn-ghost text-sm flex items-center gap-1"
+                  >
+                    <IconChat className="w-4 h-4" />
+                    Chat
+                  </button>
+
+                  {noteChatOpen && (
+                    <div className="mt-2 bg-accent/5 border-2 border-accent/20 p-3 space-y-2" style={{ borderRadius: '12px 4px 12px 4px' }}>
+                      <div ref={noteChatScrollRef} className="max-h-[300px] overflow-y-auto space-y-2 pr-1">
+                        {noteChatMessages.length === 0 && (
+                          <p className="text-xs font-body text-sketch-line">Ask anything about this note.</p>
+                        )}
+                        {noteChatMessages.map((message, index) => (
+                          <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                            <div
+                              className={`max-w-[88%] px-3 py-2 text-sm font-body whitespace-pre-wrap ${message.role === 'user' ? 'bg-primary/10 text-ink' : 'bg-accent/5 text-ink border border-accent/20'}`}
+                              style={{ borderRadius: '12px 4px 12px 4px' }}
+                            >
+                              {message.content || (noteChatStreaming && message.role === 'assistant' ? <span className="inline-flex items-center gap-1 text-sketch-line"><span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />Thinking...</span> : '')}
+                            </div>
+                          </div>
+                        ))}
+                        {noteChatStreaming && noteChatMessages.length > 0 && noteChatMessages[noteChatMessages.length - 1]?.content && (
+                          <p className="text-xs font-body text-sketch-line animate-pulse">Thinking...</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          value={noteChatInput}
+                          onChange={event => setNoteChatInput(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              sendNoteChat().catch(() => {})
+                            }
+                          }}
+                          disabled={noteChatStreaming}
+                          placeholder="Ask about this note..."
+                          className="input-field text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { sendNoteChat().catch(() => {}) }}
+                          disabled={noteChatStreaming || !noteChatInput.trim()}
+                          className="btn-primary text-sm inline-flex items-center gap-1 px-3"
+                        >
+                          {noteChatStreaming ? <IconLoader className="w-4 h-4" /> : <IconSend className="w-4 h-4" />}
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -722,72 +962,253 @@ export default function LearnView() {
 
       {subTab === 'resources' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="font-hand font-bold text-lg text-ink flex items-center gap-2">
-              <IconBook className="w-5 h-5 text-primary" />
-              AI Recommendations
-            </h3>
-            <button
-              type="button"
-              onClick={() => loadRecommendations().catch(() => {})}
-              className="btn-ghost text-sm flex items-center gap-1"
-              disabled={recommendationsLoading}
-            >
-              {recommendationsLoading ? <IconLoader className="w-4 h-4" /> : <IconSparkle className="w-4 h-4" />}
-              Refresh
-            </button>
+          {/* Feed category filter tabs */}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {FEED_CATEGORIES.map(cat => (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() => handleFeedCategoryChange(cat.key)}
+                className={`flex-shrink-0 px-4 py-1.5 text-sm font-hand font-bold border-2 transition-all ${feedCategory === cat.key ? 'bg-primary text-white border-primary-dark shadow-[2px_2px_0px_#3D6B3C]' : 'bg-paper border-sketch-faint text-sketch-line hover:border-sketch-border'}`}
+                style={{ borderRadius: '8px 3px 8px 3px' }}
+              >
+                {cat.label}
+              </button>
+            ))}
           </div>
 
-          {recommendationsLoading && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {[1, 2, 3].map(item => (
-                <div key={item} className="sketch-card p-4 bg-paper/95 animate-pulse space-y-2">
-                  <div className="h-4 w-2/3 bg-sketch-faint rounded" />
-                  <div className="h-3 w-full bg-sketch-faint rounded" />
-                  <div className="h-3 w-1/2 bg-sketch-faint rounded" />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!recommendationsLoading && recommendationCards.length === 0 && (
-            <div className="sketch-card p-10 text-center bg-paper/95">
-              <IconSparkle className="w-10 h-10 mx-auto mb-3 text-sketch-faint" />
-              <p className="font-hand font-bold text-sketch-line">
-                {recommendationsUnavailable ? 'AI recommendations unavailable' : 'No recommendations yet'}
-              </p>
-            </div>
-          )}
-
-          {!recommendationsLoading && recommendationCards.length > 0 && (
-            <div className="grid gap-3 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
-              {recommendationCards.map(resource => (
-                <div key={`${resource.url}-${resource.title}`} className={`sketch-card p-4 bg-paper/95 ${resource.is_read === 1 ? 'opacity-70' : ''}`}>
-                  <a href={resource.url} target="_blank" rel="noreferrer" className="font-hand font-bold text-sm text-ink hover:text-primary inline-flex items-start gap-1">
-                    <span className="line-clamp-2">{resource.title}</span>
-                    <IconExternalLink className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-                  </a>
-
-                  <p className="text-xs font-body text-sketch-line mt-2 line-clamp-3">{resource.summary || 'No summary available.'}</p>
-
-                  <div className="flex items-center justify-between gap-2 mt-3">
-                    <span className="badge text-[10px] bg-fresh-50 text-sketch-line">{resource.source}</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleRecommendationRead(resource)}
-                      className={`text-xs px-2.5 py-1 border-2 ${resource.is_read === 1 ? 'border-primary/40 text-primary bg-primary/10' : 'border-sketch-faint text-sketch-line bg-paper'}`}
-                      style={{ borderRadius: '8px 3px 8px 3px' }}
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <IconCheck className="w-3.5 h-3.5" />
-                        {resource.is_read === 1 ? 'Read' : 'Mark Read'}
-                      </span>
-                    </button>
+          {/* Loading skeleton */}
+          {feedLoading && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {[1, 2, 3, 4, 5, 6].map(item => (
+                <div key={item} className="sketch-card bg-paper/95 animate-pulse overflow-hidden" style={{ borderRadius: '12px 4px 12px 4px' }}>
+                  <div className="h-[160px] bg-sketch-faint" />
+                  <div className="p-4 space-y-2">
+                    <div className="h-4 w-3/4 bg-sketch-faint rounded" />
+                    <div className="h-3 w-full bg-sketch-faint rounded" />
+                    <div className="h-3 w-1/2 bg-sketch-faint rounded" />
                   </div>
                 </div>
               ))}
             </div>
           )}
+
+          {/* Error state */}
+          {!feedLoading && feedError && feedArticles.length === 0 && (
+            <div className="sketch-card p-10 text-center bg-paper/95">
+              <IconBook className="w-10 h-10 mx-auto mb-3 text-sketch-faint" />
+              <p className="font-hand font-bold text-sketch-line">Could not load articles</p>
+              <button type="button" onClick={() => loadFeed(feedCategory).catch(() => {})} className="btn-ghost text-sm mt-3">
+                Try Again
+              </button>
+            </div>
+          )}
+
+          {/* Empty state */}
+          {!feedLoading && !feedError && feedArticles.length === 0 && (
+            <div className="sketch-card p-10 text-center bg-paper/95">
+              <IconBook className="w-10 h-10 mx-auto mb-3 text-sketch-faint" />
+              <p className="font-hand font-bold text-sketch-line">No articles in this feed yet</p>
+            </div>
+          )}
+
+          {/* Article cards grid */}
+          {!feedLoading && feedArticles.length > 0 && (
+            <div className="grid gap-3 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+              {feedArticles.map(article => {
+                const isSaved = savedUrlSet.has(article.url)
+                const isSaving = savingUrls.has(article.url)
+                return (
+                  <div
+                    key={article.url}
+                    className="sketch-card bg-paper/95 overflow-hidden flex flex-col"
+                    style={{ borderRadius: '12px 4px 12px 4px' }}
+                  >
+                    {/* Cover image or fallback gradient */}
+                    {article.image_url ? (
+                      <img
+                        src={article.image_url}
+                        alt=""
+                        className="w-full h-[160px] object-cover"
+                        onError={(e) => {
+                          const target = e.currentTarget
+                          target.style.display = 'none'
+                          const next = target.nextElementSibling as HTMLElement | null
+                          if (next) next.style.display = 'flex'
+                        }}
+                      />
+                    ) : null}
+                    <div
+                      className="w-full h-[160px] items-center justify-center"
+                      style={{
+                        display: article.image_url ? 'none' : 'flex',
+                        background: 'linear-gradient(135deg, #E8DFD1 0%, #C4B5A0 100%)',
+                      }}
+                    >
+                      <IconBook className="w-12 h-12 text-white/60" />
+                    </div>
+
+                    <div className="p-4 flex flex-col flex-1">
+                      {/* Title */}
+                      <a
+                        href={article.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-hand font-bold text-sm text-ink hover:text-primary line-clamp-2 leading-tight inline-flex items-start gap-1"
+                      >
+                        <span>{article.title}</span>
+                        <IconExternalLink className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                      </a>
+
+                      {/* Meta: source, score badge, category */}
+                      <div className="flex items-center gap-2 mt-2 flex-wrap">
+                        <span className="text-[10px] text-sketch-line font-body">{article.author || article.source || 'Unknown'}</span>
+                        {article.score > 0 && (
+                          <span className={`badge text-[10px] ${scoreBadgeColor(article.score)}`}>
+                            {article.score}
+                          </span>
+                        )}
+                        {article.category && (
+                          <span className="badge text-[10px] bg-sky/10 text-sky border-sky/40">{article.category}</span>
+                        )}
+                      </div>
+
+                      {/* Summary */}
+                      <p className="text-xs font-body text-sketch-line mt-2 line-clamp-2 flex-1">
+                        {article.summary || 'No summary available.'}
+                      </p>
+
+                      {/* Tags */}
+                      {article.tags && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {article.tags.split(',').slice(0, 3).map(tag => (
+                            <span key={tag.trim()} className="text-[9px] px-1.5 py-0.5 bg-sketch-faint/50 text-sketch-line font-body" style={{ borderRadius: '4px 2px 4px 2px' }}>
+                              {tag.trim()}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Footer: read time + save button */}
+                      <div className="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-sketch-faint">
+                        <div className="flex items-center gap-2 text-[10px] text-sketch-line font-body">
+                          {article.read_time > 0 && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <IconClock className="w-3 h-3" />
+                              {article.read_time}m
+                            </span>
+                          )}
+                          {article.published_at && (
+                            <span>{timeAgo(article.published_at)}</span>
+                          )}
+                        </div>
+
+                        {isSaved ? (
+                          <span className="text-xs px-2.5 py-1 border-2 border-primary/40 text-primary bg-primary/10 inline-flex items-center gap-1" style={{ borderRadius: '8px 3px 8px 3px' }}>
+                            <IconCheck className="w-3.5 h-3.5" />
+                            Saved
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => { saveArticle(article).catch(() => {}) }}
+                            disabled={isSaving}
+                            className="text-xs px-2.5 py-1 border-2 border-sketch-faint text-sketch-line bg-paper hover:border-primary hover:text-primary transition-colors inline-flex items-center gap-1"
+                            style={{ borderRadius: '8px 3px 8px 3px' }}
+                          >
+                            {isSaving ? <IconLoader className="w-3.5 h-3.5" /> : <IconPlus className="w-3.5 h-3.5" />}
+                            Save
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {/* AI Recommendations (collapsible secondary section) */}
+          <div className="border-t-2 border-dashed border-sketch-faint pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAiRecs(!showAiRecs)
+                if (!showAiRecs && recommendationSeeds.length === 0 && !recommendationsLoading) {
+                  loadRecommendations().catch(() => {})
+                }
+              }}
+              className="flex items-center gap-2 font-hand font-bold text-sm text-sketch-line hover:text-ink transition-colors"
+            >
+              <IconSparkle className="w-4 h-4" />
+              AI Recommendations
+              <span className="text-xs font-body">({showAiRecs ? 'hide' : 'show'})</span>
+            </button>
+
+            {showAiRecs && (
+              <div className="mt-3 space-y-3">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => loadRecommendations().catch(() => {})}
+                    className="btn-ghost text-sm flex items-center gap-1"
+                    disabled={recommendationsLoading}
+                  >
+                    {recommendationsLoading ? <IconLoader className="w-4 h-4" /> : <IconSparkle className="w-4 h-4" />}
+                    Refresh
+                  </button>
+                </div>
+
+                {recommendationsLoading && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {[1, 2, 3].map(item => (
+                      <div key={item} className="sketch-card p-4 bg-paper/95 animate-pulse space-y-2">
+                        <div className="h-4 w-2/3 bg-sketch-faint rounded" />
+                        <div className="h-3 w-full bg-sketch-faint rounded" />
+                        <div className="h-3 w-1/2 bg-sketch-faint rounded" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!recommendationsLoading && recommendationCards.length === 0 && (
+                  <div className="sketch-card p-8 text-center bg-paper/95">
+                    <p className="font-hand font-bold text-sm text-sketch-line">
+                      {recommendationsUnavailable ? 'AI recommendations unavailable' : 'No recommendations yet'}
+                    </p>
+                  </div>
+                )}
+
+                {!recommendationsLoading && recommendationCards.length > 0 && (
+                  <div className="grid gap-3 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+                    {recommendationCards.map(resource => (
+                      <div key={`${resource.url}-${resource.title}`} className={`sketch-card p-4 bg-paper/95 ${resource.is_read === 1 ? 'opacity-70' : ''}`}>
+                        <a href={resource.url} target="_blank" rel="noreferrer" className="font-hand font-bold text-sm text-ink hover:text-primary inline-flex items-start gap-1">
+                          <span className="line-clamp-2">{resource.title}</span>
+                          <IconExternalLink className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                        </a>
+                        <p className="text-xs font-body text-sketch-line mt-2 line-clamp-3">{resource.summary || 'No summary available.'}</p>
+                        <div className="flex items-center justify-between gap-2 mt-3">
+                          <span className="badge text-[10px] bg-sketch-faint text-sketch-line">{resource.source}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleRecommendationRead(resource)}
+                            className={`text-xs px-2.5 py-1 border-2 ${resource.is_read === 1 ? 'border-primary/40 text-primary bg-primary/10' : 'border-sketch-faint text-sketch-line bg-paper'}`}
+                            style={{ borderRadius: '8px 3px 8px 3px' }}
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <IconCheck className="w-3.5 h-3.5" />
+                              {resource.is_read === 1 ? 'Read' : 'Mark Read'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

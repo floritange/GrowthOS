@@ -25,7 +25,8 @@ def _load_env():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip())
+                value = value.strip().strip('"').strip("'")
+                os.environ.setdefault(key.strip(), value)
 
 
 _load_env()
@@ -259,7 +260,16 @@ def _compute_quality_score(content: str) -> int:
     return min(score, 100)
 
 
+def _reset_habits_for_new_day(user_id):
+    today = date.today().isoformat()
+    execute_db(
+        "UPDATE tasks SET status='todo', completed_at=NULL WHERE user_id = ? AND is_habit = 1 AND status = 'done' AND completed_at IS NOT NULL AND completed_at < ?",
+        (user_id, today),
+    )
+
+
 def _overview_rows(user_id):
+    _reset_habits_for_new_day(user_id)
     return {
         "dimensions": query_db("SELECT * FROM dimensions WHERE user_id = ? ORDER BY created_at DESC", (user_id,)),
         "goals": query_db("SELECT * FROM goals WHERE user_id = ? ORDER BY created_at DESC", (user_id,)),
@@ -729,8 +739,9 @@ def complete_task(tid):
 def tasks_today():
     uid = current_user_id()
     today = date.today().isoformat()
+    _reset_habits_for_new_day(uid)
     rows = query_db(
-        "SELECT * FROM tasks WHERE user_id = ? AND status != 'done' AND (is_habit = 1 OR due_date = ?) ORDER BY priority DESC, created_at DESC",
+        "SELECT * FROM tasks WHERE user_id = ? AND (is_habit = 1 OR (status != 'done' AND (due_date IS NULL OR due_date = '' OR due_date = ?))) ORDER BY priority DESC, created_at DESC",
         (uid, today),
     )
     return jsonify(rows)
@@ -819,7 +830,7 @@ def task_log_streak():
 def task_log_heatmap():
     uid = current_user_id()
     rows = query_db(
-        "SELECT DATE(completed_at) AS day, COUNT(*) AS count, COALESCE(SUM(actual_minutes),0) AS minutes FROM task_logs WHERE user_id = ? GROUP BY DATE(completed_at) ORDER BY day",
+        "SELECT DATE(completed_at) AS date, COALESCE(SUM(actual_minutes),0) AS total_minutes FROM task_logs WHERE user_id = ? GROUP BY DATE(completed_at) ORDER BY date",
         (uid,),
     )
     return jsonify(rows)
@@ -1228,7 +1239,7 @@ def fetch_feed():
         if hasattr(entry, "published"):
             pub_date = str(entry.published)
 
-        summary_raw = str(getattr(entry, "summary", ""))[:500]
+        summary_raw = str(getattr(entry, "summary", ""))
         summary_clean = _strip_html(summary_raw)[:300] if summary_raw else ""
 
         articles.append({
@@ -1255,25 +1266,85 @@ def ai_parse_intent():
     text = str(req_json().get("text", "")).strip()
     if not text:
         return jsonify({"error": "text required"}), 400
-    matched = query_db("SELECT * FROM tasks WHERE user_id = ? AND LOWER(title) LIKE ? ORDER BY status, created_at LIMIT 1", (uid, f"%{text.lower()}%"), one=True)
+
+    intent = "create_note"
+    data = {}
+
+    matched = query_db("SELECT * FROM tasks WHERE user_id = ? AND status='todo' AND LOWER(title) LIKE ? ORDER BY created_at LIMIT 1", (uid, f"%{text.lower()}%"), one=True)
     if matched:
-        return jsonify({"intent": "complete_task", "data": {"task_id": matched["id"]}})
-    content, err, _ = _llm_request(
-        [
-            {"role": "system", "content": "Return strict JSON {\"intent\":string,\"data\":object}. Intent in: complete_task, create_task, create_note, create_interaction, search, ask_ai."},
-            {"role": "user", "content": text},
-        ]
-    )
-    if err:
-        return jsonify({"intent": "ask_ai", "data": {"query": text}, "degraded": True})
-    try:
-        parsed = _parse_json_from_llm(content)
-        intent = str(parsed.get("intent", "ask_ai"))
-        if intent not in {"complete_task", "create_task", "create_note", "create_interaction", "search", "ask_ai"}:
-            intent = "ask_ai"
-        return jsonify({"intent": intent, "data": parsed.get("data") if isinstance(parsed.get("data"), dict) else {}})
-    except Exception:
-        return jsonify({"intent": "ask_ai", "data": {"query": text}, "degraded": True})
+        intent = "complete_task"
+        data = {"task_id": matched["id"], "title": matched["title"]}
+    else:
+        content, err, _ = _llm_request(
+            [
+                {"role": "system", "content": 'Parse user quick input. Return strict JSON {"intent":string,"data":object}.\n'
+                 'intent must be one of: complete_task, create_task, create_note.\n'
+                 'For create_task: data={\"title\":string,\"est_minutes\":number}\n'
+                 'For create_note: data={\"title\":string,\"content\":string,\"category\":string}\n'
+                 'For complete_task: data={\"title\":string}\n'
+                 'category must be one of: learn, reflect, idea, general'},
+                {"role": "user", "content": text},
+            ]
+        )
+        if not err:
+            try:
+                parsed = _parse_json_from_llm(content)
+                intent = str(parsed.get("intent", "create_note"))
+                if intent not in {"complete_task", "create_task", "create_note"}:
+                    intent = "create_note"
+                data = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+            except Exception:
+                pass
+
+    now_str = datetime.utcnow().isoformat()
+    confirmation = ""
+
+    if intent == "complete_task":
+        tid = data.get("task_id")
+        title = data.get("title", "")
+        if not tid and title:
+            found = query_db("SELECT * FROM tasks WHERE user_id = ? AND status='todo' AND LOWER(title) LIKE ? LIMIT 1", (uid, f"%{title.lower()}%"), one=True)
+            if found:
+                tid = found["id"]
+                title = found["title"]
+        if tid:
+            task = query_db("SELECT * FROM tasks WHERE id = ? AND user_id = ?", (tid, uid), one=True)
+            if task and task["status"] != "done":
+                execute_db("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (now_str, tid))
+                execute_db("INSERT INTO task_logs (id, user_id, task_id, skill_id, completed_at, actual_minutes) VALUES (?,?,?,?,?,?)",
+                           (_uuid(), uid, tid, task["skill_id"], now_str, task["est_minutes"]))
+                if task["skill_id"]:
+                    _recompute_skill_hours(task["skill_id"])
+                confirmation = f"Completed task: {task['title']}"
+            else:
+                confirmation = f"Task already done or not found."
+        else:
+            intent = "create_note"
+
+    if intent == "create_task":
+        title = str(data.get("title", text)).strip()
+        est = int(data.get("est_minutes", 30) or 30)
+        tid = _uuid()
+        execute_db(
+            "INSERT INTO tasks (id, user_id, title, est_minutes, priority, status, is_habit, is_milestone, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (tid, uid, title, est, 1, "todo", 0, 0, now_str),
+        )
+        confirmation = f"Created task: {title} ({est}m)"
+
+    if intent == "create_note":
+        title = str(data.get("title", "")).strip() or text[:50]
+        content_body = str(data.get("content", "")).strip() or text
+        category = str(data.get("category", "general")).strip()
+        if category not in {"learn", "reflect", "idea", "general"}:
+            category = "general"
+        nid = _uuid()
+        execute_db(
+            "INSERT INTO notes (id, user_id, title, content, category, is_pinned, quality_score, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (nid, uid, title, content_body, category, 0, 0, now_str, now_str),
+        )
+        confirmation = f"Created note: {title}"
+
+    return jsonify({"intent": intent, "confirmation": confirmation})
 
 
 @app.route("/api/ai/onboarding", methods=["POST"])

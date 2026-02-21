@@ -127,6 +127,25 @@ export default function HomeView() {
 
   const [quickInput, setQuickInput] = useState('')
   const [sendingIntent, setSendingIntent] = useState(false)
+  const [placeholderIdx, setPlaceholderIdx] = useState(0)
+
+  const quickInputExamples = useMemo(() => [
+    'Study React hooks for 60 minutes',
+    'Finished reading DDIA chapter 4',
+    'Learned about consistent hashing — virtual nodes solve load balancing',
+    'Practice LeetCode binary search problems, 45 min',
+    'Read the Raft consensus paper tomorrow',
+    'Completed the Flask REST API tutorial',
+    'Watched a talk on system design by Martin Kleppmann',
+    'Write unit tests for the auth module, 30 min',
+  ], [])
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setPlaceholderIdx((i) => (i + 1) % quickInputExamples.length)
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [quickInputExamples.length])
   const [taskUpdating, setTaskUpdating] = useState<Record<string, boolean>>({})
 
   const [feedbackData, setFeedbackData] = useState<FeedbackData | null>(null)
@@ -155,7 +174,7 @@ export default function HomeView() {
 
   const todayTasks = useMemo(() => {
     const filtered = tasks.filter(
-      (task) => task.status === 'todo' && (isSameDay(task.due_date, now) || task.is_habit === 1),
+      (task) => task.status === 'todo' && (task.is_habit === 1 || !task.due_date || isSameDay(task.due_date, now)),
     )
     filtered.sort((a, b) => {
       if (a.is_habit !== b.is_habit) return a.is_habit - b.is_habit
@@ -401,7 +420,7 @@ export default function HomeView() {
             value={quickInput}
             onChange={(event) => setQuickInput(event.target.value)}
             className="input-field flex-1"
-            placeholder="What did you do? What's on your mind?"
+            placeholder={quickInputExamples[placeholderIdx]}
           />
           <button type="submit" className="btn-primary flex items-center justify-center gap-1.5 sm:min-w-[120px]" disabled={sendingIntent}>
             {sendingIntent ? <IconLoader className="w-4 h-4" /> : <IconSend className="w-4 h-4" />}

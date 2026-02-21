@@ -1,4 +1,5 @@
 import json
+import random
 import sqlite3
 import uuid
 from datetime import datetime, timedelta
@@ -132,6 +133,25 @@ def seed_if_empty():
                 "INSERT INTO task_logs (id, user_id, task_id, skill_id, completed_at, actual_minutes) VALUES (?, ?, ?, ?, ?, ?)",
                 (_uuid(), uid, tid, sid, log_time, tl.get("actual_minutes", 0)),
             )
+
+        all_task_ids = list(task_map.values())
+        all_skill_ids = [r[0] for r in conn.execute("SELECT id FROM skills WHERE user_id = ?", (uid,)).fetchall()]
+        rng = random.Random(42)
+        for days_back in range(6, 180):
+            if rng.random() < 0.3:
+                continue
+            day_time = now - timedelta(days=days_back)
+            sessions = rng.randint(1, 3)
+            for _ in range(sessions):
+                minutes = rng.choice([20, 30, 45, 60, 90, 120])
+                t_id = rng.choice(all_task_ids) if all_task_ids else None
+                s_id = rng.choice(all_skill_ids) if all_skill_ids else None
+                hour = rng.randint(8, 22)
+                log_dt = day_time.replace(hour=hour, minute=rng.randint(0, 59))
+                conn.execute(
+                    "INSERT INTO task_logs (id, user_id, task_id, skill_id, completed_at, actual_minutes) VALUES (?, ?, ?, ?, ?, ?)",
+                    (_uuid(), uid, t_id, s_id, log_dt.isoformat(), minutes),
+                )
 
         for inter in data.get("interactions", []):
             pid = person_map.get(inter.get("person_name", ""))
